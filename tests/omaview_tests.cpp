@@ -479,8 +479,9 @@ private slots:
         backend.open({turned});
         QTRY_VERIFY_WITH_TIMEOUT(backend.videoSize().isValid(), 10000);
         QVERIFY(backend.videoSize().height() > backend.videoSize().width());
-        // Still tall once frames are actually playing, not only from ffprobe.
-        QTRY_VERIFY_WITH_TIMEOUT(backend.position() > 0, 10000);
+        // Still tall once decoded frames are arriving and their queued size update has run.
+        QTRY_VERIFY_WITH_TIMEOUT(backend.currentFrame().isValid() && backend.position() > 0, 10000);
+        QCoreApplication::processEvents();
         QVERIFY(backend.videoSize().height() > backend.videoSize().width());
     }
 
