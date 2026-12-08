@@ -527,16 +527,25 @@ ApplicationWindow {
 
         // A song: its cover and its name.
         ColumnLayout {
-            anchors.centerIn: parent
+            id: songCard
+            objectName: "songCard"
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.verticalCenter: parent.verticalCenter
+            // Center in the clear space above the bottom controls while they
+            // are shown, so title and artist never crowd into the timeline.
+            anchors.verticalCenterOffset: controls.active ? -20 : 0
             visible: win.playable && !backend.hasVideo && !backend.loading && backend.error === ""
-            spacing: 14
+            spacing: root.height < 460 ? 8 : 14
             width: Math.min(parent.width - 48, 420)
             Image {
                 Layout.alignment: Qt.AlignHCenter
                 visible: backend.coverArt !== ""
                 source: backend.coverArt
                 fillMode: Image.PreserveAspectFit
-                Layout.preferredWidth: Math.min(root.width * 0.6, root.height * 0.55, 360)
+                readonly property real clearHeight: controls.active
+                    ? Math.max(64, root.height - (backend.artist !== "" ? 256 : 226))
+                    : root.height * 0.55
+                Layout.preferredWidth: Math.min(root.width * 0.6, root.height * 0.55, clearHeight, 360)
                 Layout.preferredHeight: Layout.preferredWidth
             }
             Icon {
