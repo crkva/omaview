@@ -14,6 +14,7 @@
 #include <QVariantList>
 #include <QVideoFrame>
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -95,6 +96,7 @@ public:
         FilePicker *picker = nullptr; // tests answer the dialogs; null is the portal
         bool previews = true;
         int previewDelayMs = 3000;
+        std::function<void()> beforePlayer; // tests observe state right before QMediaPlayer is constructed
     };
 
     explicit Backend(QObject *parent = nullptr);

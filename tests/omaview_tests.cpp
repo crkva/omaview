@@ -211,6 +211,8 @@ private slots:
         qputenv("XDG_CACHE_HOME", m_home.filePath("cache").toUtf8());
         qputenv("XDG_STATE_HOME", m_home.filePath("state").toUtf8());
         qunsetenv("WAYLAND_DISPLAY");
+        if (qEnvironmentVariableIsSet("OMAVIEW_TEST_AV1_CHILD"))
+            return;
         // Ten seconds with English audio and English and Danish subtitles.
         QVERIFY(write(m_home.filePath("en.srt"), "1\n00:00:00,500 --> 00:00:04,000\nHello there.\n"));
         QVERIFY(write(m_home.filePath("da.srt"), "1\n00:00:00,500 --> 00:00:04,000\nHej med dig.\n"));
@@ -1164,7 +1166,8 @@ private slots:
         }
 
         // Opening an AV1 clip when hardware AV1 decode fails disables HW decoding
-        // before creating QMediaPlayer.
+        // before creating QMediaPlayer in a fresh process where Qt has not yet
+        // cached QT_FFMPEG_DECODING_HW_DEVICE_TYPES.
         const QString fakeFfprobe = bin.filePath("ffprobe");
         QVERIFY(write(fakeFfprobe,
                       "#!/bin/bash\ncat <<'JSON'\n"
@@ -1172,23 +1175,42 @@ private slots:
                       "\"streams\":[{\"index\":0,\"codec_type\":\"video\",\"codec_name\":\"av1\","
                       "\"width\":640,\"height\":360,\"avg_frame_rate\":\"24/1\"}]}\nJSON\n"));
         QFile::setPermissions(fakeFfprobe, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
-        qunsetenv("QT_FFMPEG_DECODING_HW_DEVICE_TYPES");
-        {
-            Backend::Options options;
-            options.positionsPath = state.filePath("positions-av1.json");
-            options.audio = false;
-            options.previews = false;
-            Backend backend(options);
-            bool hwDisabledAtPlayerReady = false;
-            QObject::connect(&backend, &Backend::playerReadyChanged, &backend, [&] {
-                hwDisabledAtPlayerReady = qEnvironmentVariableIsSet("QT_FFMPEG_DECODING_HW_DEVICE_TYPES")
-                                          && qgetenv("QT_FFMPEG_DECODING_HW_DEVICE_TYPES").isEmpty();
-            });
-            backend.open({clip});
-            QTRY_VERIFY_WITH_TIMEOUT(backend.playerReady(), 10000);
-            QVERIFY(hwDisabledAtPlayerReady);
-            backend.close();
-        }
+
+        QProcess child;
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.remove(QStringLiteral("QT_FFMPEG_DECODING_HW_DEVICE_TYPES"));
+        env.insert(QStringLiteral("PATH"), bin.path() + ":" + QString::fromLocal8Bit(oldPath));
+        env.insert(QStringLiteral("OMAVIEW_TEST_AV1_CHILD"), clip);
+        child.setProcessEnvironment(env);
+        child.start(QCoreApplication::applicationFilePath(), {QStringLiteral("hardwareAv1FallbackSubprocess")});
+        QVERIFY2(child.waitForFinished(30000), qPrintable(QString::fromUtf8(child.readAllStandardError())));
+        const QString childOutput = QString::fromUtf8(child.readAllStandardOutput() + child.readAllStandardError());
+        QVERIFY2(child.exitStatus() == QProcess::NormalExit, qPrintable(childOutput));
+        QVERIFY2(child.exitCode() == 0, qPrintable(childOutput));
+    }
+
+    void hardwareAv1FallbackSubprocess() {
+        const QString clip = qEnvironmentVariable("OMAVIEW_TEST_AV1_CHILD");
+        if (clip.isEmpty())
+            QSKIP("only runs as the AV1 child process");
+        QTemporaryDir state;
+        Backend::Options options;
+        options.positionsPath = state.filePath("positions-av1.json");
+        options.audio = false;
+        options.previews = false;
+        bool checkedBeforePlayer = false;
+        bool hwDisabledBeforePlayer = false;
+        options.beforePlayer = [&] {
+            checkedBeforePlayer = true;
+            hwDisabledBeforePlayer = qEnvironmentVariableIsSet("QT_FFMPEG_DECODING_HW_DEVICE_TYPES")
+                                     && qgetenv("QT_FFMPEG_DECODING_HW_DEVICE_TYPES").isEmpty();
+        };
+        Backend backend(options);
+        backend.open({clip});
+        QTRY_VERIFY_WITH_TIMEOUT(backend.playerReady(), 10000);
+        QVERIFY(checkedBeforePlayer);
+        QVERIFY(hwDisabledBeforePlayer);
+        backend.close();
     }
 };
 

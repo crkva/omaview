@@ -291,6 +291,8 @@ QString Backend::audioLabel() const {
 void Backend::ensurePlayer() {
     if (m_player)
         return;
+    if (m_options.beforePlayer)
+        m_options.beforePlayer();
     m_player = new QMediaPlayer(this);
     if (m_options.audio) {
         m_audio = new QAudioOutput(this);
@@ -1752,7 +1754,10 @@ void Backend::close() {
     rememberPosition();
     m_loaded = false;
     m_pendingStart = false;
-    ++m_generation;
+    {
+        QMutexLocker locker(&m_frameLock);
+        ++m_generation;
+    }
     m_previews.cancel();
     m_previewTimer.stop();
     if (m_cancel)
