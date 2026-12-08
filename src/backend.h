@@ -273,6 +273,7 @@ private:
     };
 
     void ensurePlayer();
+    void startPlayer();
     void load(int index);
     void loadPicture(const QString &item);
     void readPicture();
@@ -288,7 +289,8 @@ private:
     void setPosition(qint64 ms);
     void onStatus();
     void onTracks();
-    void onProbed(const probe::Info &info, const QList<subtitles::Sidecar> &sidecars, quint64 generation);
+    void onProbed(const probe::Info &info, const QList<subtitles::Sidecar> &sidecars, quint64 generation,
+                  bool disableHwDecode);
     void setPreference(const QString &key, const QJsonValue &value);
     void writePreferences();
     void chooseTracks();
@@ -369,6 +371,8 @@ private:
     bool m_looping = false;
     bool m_holdPlayback = false;
     bool m_heldBehindGrid = false;
+    bool m_pendingStart = false;
+    bool m_disabledHwDecode = false;
     bool m_muted = false;
     double m_rate = 1.0;
 

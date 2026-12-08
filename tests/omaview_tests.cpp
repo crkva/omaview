@@ -862,7 +862,7 @@ private slots:
             backend.open({m_picture});
             QVERIFY(!mpris.registered());
             backend.open({m_clip});
-            QVERIFY(mpris.registered());
+            QTRY_VERIFY_WITH_TIMEOUT(mpris.registered(), 10000);
             QCOMPARE(mpris.service(),
                      QString("org.mpris.MediaPlayer2.omaview.instance%1").arg(QCoreApplication::applicationPid()));
             QTRY_VERIFY_WITH_TIMEOUT(backend.playing(), 10000);
@@ -1100,6 +1100,96 @@ private slots:
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
     }
 
+    void hardwareAv1ProbeChecksFfmpegAndFallsBackToSoftware() {
+        QTemporaryDir bin, media, state;
+        const QString fakeFfmpeg = bin.filePath("ffmpeg");
+        const QString argsLog = bin.filePath("args.txt");
+        const QString clip = media.filePath("sample.webm");
+        QVERIFY(write(clip, "dummy"));
+
+        const QByteArray oldPath = qgetenv("PATH");
+        const QByteArray oldArgsLog = qgetenv("OMAVIEW_TEST_ARGS_LOG");
+        const bool hadArgsLog = qEnvironmentVariableIsSet("OMAVIEW_TEST_ARGS_LOG");
+        const QByteArray oldHw = qgetenv("QT_FFMPEG_DECODING_HW_DEVICE_TYPES");
+        const bool hadHw = qEnvironmentVariableIsSet("QT_FFMPEG_DECODING_HW_DEVICE_TYPES");
+        auto restore = qScopeGuard([&] {
+            qputenv("PATH", oldPath);
+            if (hadArgsLog)
+                qputenv("OMAVIEW_TEST_ARGS_LOG", oldArgsLog);
+            else
+                qunsetenv("OMAVIEW_TEST_ARGS_LOG");
+            if (hadHw)
+                qputenv("QT_FFMPEG_DECODING_HW_DEVICE_TYPES", oldHw);
+            else
+                qunsetenv("QT_FFMPEG_DECODING_HW_DEVICE_TYPES");
+        });
+        qputenv("PATH", bin.path().toUtf8() + ":" + oldPath);
+        qputenv("OMAVIEW_TEST_ARGS_LOG", argsLog.toUtf8());
+
+        // Succeeding hardware decode keeps hardware acceleration enabled.
+        QVERIFY(write(fakeFfmpeg, "#!/bin/bash\nprintf '%s\\n' \"$@\" > \"$OMAVIEW_TEST_ARGS_LOG\"\nexit 0\n"));
+        QFile::setPermissions(fakeFfmpeg, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        QVERIFY(probe::supportsHardwareAv1(clip, 2));
+        QFile logFile(argsLog);
+        QVERIFY(logFile.open(QIODevice::ReadOnly));
+        const QStringList args = QString::fromUtf8(logFile.readAll()).split('\n', Qt::SkipEmptyParts);
+        QVERIFY(args.contains("-hwaccel"));
+        QVERIFY(args.contains("auto"));
+        QVERIFY(args.contains("-c:v"));
+        QVERIFY(args.contains("av1"));
+        QVERIFY(args.contains(QStringLiteral("file:") + clip));
+        QVERIFY(args.contains("0:2"));
+
+        // Failing hardware decode reports unsupported.
+        QVERIFY(write(fakeFfmpeg, "#!/bin/bash\nexit 69\n"));
+        QFile::setPermissions(fakeFfmpeg, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        QVERIFY(!probe::supportsHardwareAv1(clip, 0));
+
+        // Cancellation returns true (fail-open) without invoking ffmpeg.
+        std::atomic_bool cancelled{true};
+        QVERIFY(probe::supportsHardwareAv1(clip, 0, 3000, &cancelled));
+
+        // Opening an H.264 clip does not disable hardware decoding.
+        qunsetenv("QT_FFMPEG_DECODING_HW_DEVICE_TYPES");
+        {
+            Backend::Options options;
+            options.positionsPath = state.filePath("positions-h264.json");
+            options.audio = false;
+            options.previews = false;
+            Backend backend(options);
+            backend.open({m_clip});
+            QTRY_VERIFY_WITH_TIMEOUT(backend.playerReady(), 10000);
+            QVERIFY(!qEnvironmentVariableIsSet("QT_FFMPEG_DECODING_HW_DEVICE_TYPES"));
+            backend.close();
+        }
+
+        // Opening an AV1 clip when hardware AV1 decode fails disables HW decoding
+        // before creating QMediaPlayer.
+        const QString fakeFfprobe = bin.filePath("ffprobe");
+        QVERIFY(write(fakeFfprobe,
+                      "#!/bin/bash\ncat <<'JSON'\n"
+                      "{\"format\":{\"format_long_name\":\"WebM\",\"duration\":\"2.0\"},"
+                      "\"streams\":[{\"index\":0,\"codec_type\":\"video\",\"codec_name\":\"av1\","
+                      "\"width\":640,\"height\":360,\"avg_frame_rate\":\"24/1\"}]}\nJSON\n"));
+        QFile::setPermissions(fakeFfprobe, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        qunsetenv("QT_FFMPEG_DECODING_HW_DEVICE_TYPES");
+        {
+            Backend::Options options;
+            options.positionsPath = state.filePath("positions-av1.json");
+            options.audio = false;
+            options.previews = false;
+            Backend backend(options);
+            bool hwDisabledAtPlayerReady = false;
+            QObject::connect(&backend, &Backend::playerReadyChanged, &backend, [&] {
+                hwDisabledAtPlayerReady = qEnvironmentVariableIsSet("QT_FFMPEG_DECODING_HW_DEVICE_TYPES")
+                                          && qgetenv("QT_FFMPEG_DECODING_HW_DEVICE_TYPES").isEmpty();
+            });
+            backend.open({clip});
+            QTRY_VERIFY_WITH_TIMEOUT(backend.playerReady(), 10000);
+            QVERIFY(hwDisabledAtPlayerReady);
+            backend.close();
+        }
+    }
 };
 
 QTEST_MAIN(OmaviewTests)
