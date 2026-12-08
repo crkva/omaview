@@ -547,13 +547,22 @@ private slots:
         QVERIFY(nextButton->isVisible() && gridButton->isVisible());
         verifyRowFits(520);
 
-        // At minimumWidth (320px), secondary playlist buttons step aside so
-        // primary playback and fullscreen controls still fit cleanly.
-        w->window->resize(320, 320);
-        QTRY_COMPARE(w->window->size(), QSize(320, 320));
+        // At minimumWidth x minimumHeight (320x200), secondary playlist
+        // buttons step aside and the cover hides so the title and artist
+        // still fit between the top and bottom controls.
+        w->window->resize(320, 200);
+        QTRY_COMPARE(w->window->size(), QSize(320, 200));
         QTest::qWait(50);
         QVERIFY(!nextButton->isVisible() && !gridButton->isVisible());
         verifyRowFits(320);
+        const qreal minCardTop = songCard->mapToScene(QPointF(0, 0)).y();
+        const qreal minCardBottom = songCard->mapToScene(QPointF(0, songCard->height())).y();
+        const qreal minTopEnd = topBar->mapToScene(QPointF(0, topBar->height())).y();
+        const qreal minBottomStart = bottomBar->mapToScene(QPointF(0, 0)).y();
+        QVERIFY2(minCardTop >= minTopEnd,
+                 qPrintable(QString("320x200 songCard top %1 < topBar %2").arg(minCardTop).arg(minTopEnd)));
+        QVERIFY2(minCardBottom <= minBottomStart,
+                 qPrintable(QString("320x200 songCard bottom %1 > bottomBar %2").arg(minCardBottom).arg(minBottomStart)));
 
         QVERIFY2(w->warnings.isEmpty(), qPrintable(w->warnings.join('\n')));
         close(w);

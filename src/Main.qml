@@ -529,33 +529,36 @@ ApplicationWindow {
         ColumnLayout {
             id: songCard
             objectName: "songCard"
+            readonly property real topInset: controls.item ? controls.item.topInset : 0
+            readonly property real bottomInset: controls.item ? controls.item.bottomInset : 0
+            readonly property real clearHeight: Math.max(0, root.height - topInset - bottomInset)
+            readonly property real textHeight: songTitle.implicitHeight
+                                               + (songArtist.visible ? spacing + songArtist.implicitHeight : 0)
+            readonly property real artSpace: clearHeight - textHeight - spacing - 16
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.verticalCenter: parent.verticalCenter
-            // Center in the clear space above the bottom controls while they
-            // are shown, so title and artist never crowd into the timeline.
-            anchors.verticalCenterOffset: controls.active ? -20 : 0
+            // Center in the clear band between the top and bottom controls.
+            anchors.verticalCenterOffset: (topInset - bottomInset) / 2
             visible: win.playable && !backend.hasVideo && !backend.loading && backend.error === ""
-            spacing: root.height < 460 ? 8 : 14
+            spacing: clearHeight < 120 ? 4 : (root.height < 460 ? 8 : 14)
             width: Math.min(parent.width - 48, 420)
             Image {
                 Layout.alignment: Qt.AlignHCenter
-                visible: backend.coverArt !== ""
+                visible: backend.coverArt !== "" && songCard.artSpace >= 40
                 source: backend.coverArt
                 fillMode: Image.PreserveAspectFit
-                readonly property real clearHeight: controls.active
-                    ? Math.max(64, root.height - (backend.artist !== "" ? 256 : 226))
-                    : root.height * 0.55
-                Layout.preferredWidth: Math.min(root.width * 0.6, root.height * 0.55, clearHeight, 360)
+                Layout.preferredWidth: Math.min(root.width * 0.6, root.height * 0.55, songCard.artSpace, 360)
                 Layout.preferredHeight: Layout.preferredWidth
             }
             Icon {
                 Layout.alignment: Qt.AlignHCenter
-                visible: backend.coverArt === ""
+                visible: backend.coverArt === "" && songCard.artSpace >= 40
                 name: "music"
-                size: 64
+                size: Math.min(64, Math.floor(songCard.artSpace))
                 color: "#6a6a70"
             }
             Text {
+                id: songTitle
                 Layout.fillWidth: true
                 text: backend.title
                 color: "white"
@@ -565,6 +568,7 @@ ApplicationWindow {
                 elide: Text.ElideRight
             }
             Text {
+                id: songArtist
                 Layout.fillWidth: true
                 visible: backend.artist !== ""
                 text: backend.artist

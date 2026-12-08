@@ -22,6 +22,8 @@ Item {
     readonly property bool medium: width >= 720
     readonly property bool compact: width < 480
     readonly property bool showPlaylist: backend.playlistCount > 1 && width >= 400
+    readonly property real topInset: controlsTop.y + controlsTop.height
+    readonly property real bottomInset: height - controlsBottom.y
 
     Rectangle {
         anchors.left: parent.left
@@ -45,6 +47,7 @@ Item {
     }
 
     RowLayout {
+        id: controlsTop
         objectName: "controlsTop"
         anchors.left: parent.left
         anchors.right: parent.right
@@ -87,6 +90,7 @@ Item {
     }
 
     ColumnLayout {
+        id: controlsBottom
         objectName: "controlsBottom"
         anchors.left: parent.left
         anchors.right: parent.right
