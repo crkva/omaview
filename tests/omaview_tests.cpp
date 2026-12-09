@@ -510,6 +510,20 @@ private slots:
         QVERIFY2(br.blue() > 200 && br.red() < 40 && br.green() < 40, qPrintable(br.name()));
         QCOMPARE(picture::load(heic, 90).size(), QSize(120, 100));
 
+        // Thumbnail downscaling via -s WxH preserves upright orientation and quadrant colors,
+        // and a cancelled load returns immediately with no error.
+        const QImage thumb = picture::load(heic, 0, &error, nullptr, QSize(50, 50), /*lowPriority=*/true);
+        QVERIFY2(!thumb.isNull(), qPrintable(error));
+        QCOMPARE(thumb.size(), QSize(50, 60));
+        const QColor ttl = thumb.pixelColor(5, 5);
+        const QColor tbr = thumb.pixelColor(45, 55);
+        QVERIFY2(ttl.green() > 100 && ttl.red() < 40 && ttl.blue() < 40, qPrintable(ttl.name()));
+        QVERIFY2(tbr.blue() > 200 && tbr.red() < 40 && tbr.green() < 40, qPrintable(tbr.name()));
+        std::atomic_bool cancelled{true};
+        QString cancelError;
+        QVERIFY(picture::load(heic, 0, &cancelError, &cancelled, QSize(50, 50), true).isNull());
+        QVERIFY(cancelError.isEmpty());
+
         // Opening in Backend stays on the picture path and never creates QMediaPlayer.
         Backend::Options options;
         options.positionsPath = dir.filePath("positions.json");

@@ -20,7 +20,7 @@ I shows what's in the file: the streams and chapters of a video, or what the cam
 
 ![The info card: what the camera wrote](screenshots/picture-info.jpg)
 
-Pictures are decoded by Qt's image plugins, off the main thread: JPEG, PNG, WebP, GIF and animated WebP, TIFF, BMP and SVG, and HEIC, AVIF and JPEG XL (through `kimageformats` when installed, or `ffmpeg` otherwise). They're turned upright by their EXIF orientation, and the info card shows what the camera wrote. Opening a picture never starts the video engine, so it's up at once.
+Pictures are decoded by Qt's image plugins, off the main thread: JPEG, PNG, WebP, GIF and animated WebP, TIFF, BMP and SVG, and HEIC, AVIF and JPEG XL (through `kimageformats` when installed, or `ffmpeg` 7.1+ otherwise; transparency in HEIC/AVIF requires `kimageformats`). They're turned upright by their EXIF orientation, and the info card shows what the camera wrote. Opening a picture never starts the video engine, so it's up at once.
 
 Videos play through ffmpeg: Qt Multimedia's FFmpeg backend decodes, on the GPU where it can, and the `ffmpeg` and `ffprobe` tools read chapters and track details, make the scrub previews, read subtitles, and grab exact frames.
 

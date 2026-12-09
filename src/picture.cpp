@@ -7,17 +7,16 @@
 #include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QMutexLocker>
 #include <QPixelFormat>
 #include <QProcess>
-#include <QRunnable>
+#include <QSemaphore>
 #include <QSet>
-#include <QThread>
 #include <QTransform>
-#include <QUrl>
 #include <QtEndian>
 #include <algorithm>
 #include <cmath>
+#include <memory>
+#include <unistd.h>
 
 #include "probe.h"
 
@@ -87,7 +86,7 @@ QString detectExternalStillFormat(const QString &path) {
 }
 
 QByteArray runTool(const QString &name, const QStringList &arguments, int timeoutMs,
-                   const std::atomic_bool *cancelled, QString *error) {
+                   const std::atomic_bool *cancelled, QString *error, bool lowPriority = false) {
     if (cancelled && *cancelled)
         return {};
     const QString tool = probe::toolPath(name);
@@ -97,6 +96,8 @@ QByteArray runTool(const QString &name, const QStringList &arguments, int timeou
         return {};
     }
     QProcess process;
+    if (lowPriority)
+        process.setChildProcessModifier([] { (void)::nice(10); });
     process.start(tool, arguments);
     if (!process.waitForStarted(5000)) {
         if (error)
@@ -106,7 +107,12 @@ QByteArray runTool(const QString &name, const QStringList &arguments, int timeou
     QElapsedTimer clock;
     clock.start();
     while (!process.waitForFinished(100) && process.state() != QProcess::NotRunning) {
-        if ((cancelled && *cancelled) || clock.elapsed() > timeoutMs) {
+        if (cancelled && *cancelled) {
+            process.kill();
+            process.waitForFinished(1000);
+            return {};
+        }
+        if (clock.elapsed() > timeoutMs) {
             process.kill();
             process.waitForFinished(1000);
             if (error)
@@ -123,6 +129,31 @@ QByteArray runTool(const QString &name, const QStringList &arguments, int timeou
     }
     return process.readAllStandardOutput();
 }
+
+// Cap concurrent low-priority ffmpeg thumbnail decodes so a grid of large HEIC
+// photos doesn't saturate CPU or memory on high-core machines.
+struct ThumbnailSlot {
+    QSemaphore &semaphore;
+    bool held = false;
+
+    static QSemaphore &pool() {
+        static QSemaphore permits(2);
+        return permits;
+    }
+
+    explicit ThumbnailSlot(const std::atomic_bool *cancelled) : semaphore(pool()) {
+        while (!held) {
+            if (cancelled && *cancelled)
+                return;
+            if (semaphore.tryAcquire(1, 50))
+                held = true;
+        }
+    }
+    ~ThumbnailSlot() {
+        if (held)
+            semaphore.release();
+    }
+};
 
 int displayRotation(const QJsonObject &object) {
     for (const QJsonValue &value : object.value("side_data_list").toArray()) {
@@ -145,14 +176,14 @@ bool hasAlphaPixFmt(const QString &pixFmt) {
 }
 
 bool readWithFfprobe(const QString &path, const QString &detectedFormat, const std::atomic_bool *cancelled,
-                     Info *info) {
+                     Info *info, bool lowPriority = false) {
     if (probe::toolPath("ffmpeg").isEmpty())
         return false;
     const QString absolute = QFileInfo(path).absoluteFilePath();
     const QByteArray output = runTool(
         "ffprobe",
-        {"-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-show_stream_groups", "--", absolute},
-        15000, cancelled, nullptr);
+        {"-v", "error", "-print_format", "json", "-show_streams", "-show_stream_groups", "--", absolute},
+        15000, cancelled, nullptr, lowPriority);
     if (output.isEmpty())
         return false;
 
@@ -214,12 +245,9 @@ bool readWithFfprobe(const QString &path, const QString &detectedFormat, const s
     };
 
     Candidate defaultGrid, largestGrid;
-    bool hasAlphaGroup = false;
     for (const QJsonValue &value : groups) {
         const QJsonObject group = value.toObject();
         const QString type = group.value("type").toString();
-        if (type.contains(QLatin1String("alpha"), Qt::CaseInsensitive))
-            hasAlphaGroup = true;
         if (type != QLatin1String("Tile Grid"))
             continue;
         const Candidate candidate = fromGrid(group);
@@ -275,7 +303,7 @@ bool readWithFfprobe(const QString &path, const QString &detectedFormat, const s
     info->frames = 1;
     info->animated = false;
     info->vector = false;
-    info->transparent = hasAlphaGroup || hasAlphaPixFmt(chosen.pixFmt);
+    info->transparent = hasAlphaPixFmt(chosen.pixFmt);
     info->external = true;
     info->exif = exif::read(path);
     return true;
@@ -312,8 +340,15 @@ Info read(const QString &path, const std::atomic_bool *cancelled) {
     reader.setAutoTransform(true);
     if (!reader.canRead()) {
         const QString external = detectExternalStillFormat(path);
-        if (!external.isEmpty() && readWithFfprobe(path, external, cancelled, &info))
-            return info;
+        if (!external.isEmpty()) {
+            if (readWithFfprobe(path, external, cancelled, &info))
+                return info;
+            if (probe::toolPath("ffmpeg").isEmpty() || probe::toolPath("ffprobe").isEmpty()) {
+                info.error = QStringLiteral("Install ffmpeg or kimageformats to read ") + external
+                             + QStringLiteral(" pictures: ") + file.fileName();
+                return info;
+            }
+        }
         // The window says it in its own, translated words; this is for the
         // command line, which stays English.
         info.error = QStringLiteral("Not a picture format Omaview can read: ") + file.fileName();
@@ -335,7 +370,8 @@ Info read(const QString &path, const std::atomic_bool *cancelled) {
     return info;
 }
 
-QImage load(const QString &path, int rotation, QString *error, const std::atomic_bool *cancelled) {
+QImage load(const QString &path, int rotation, QString *error, const std::atomic_bool *cancelled,
+            const QSize &coverSize, bool lowPriority) {
     QImage image;
     QImageReader reader(path);
     reader.setAutoTransform(true);
@@ -347,22 +383,45 @@ QImage load(const QString &path, int rotation, QString *error, const std::atomic
             return image;
         }
     } else {
-        if (detectExternalStillFormat(path).isEmpty()) {
+        const QString external = detectExternalStillFormat(path);
+        if (external.isEmpty()) {
             if (error)
                 *error = reader.errorString();
             return {};
         }
+        std::unique_ptr<ThumbnailSlot> slot;
+        if (lowPriority) {
+            slot = std::make_unique<ThumbnailSlot>(cancelled);
+            if (!slot->held)
+                return {};
+        }
+        QSize scaledTarget;
+        if (!coverSize.isEmpty()) {
+            Info probed;
+            if (readWithFfprobe(path, external, cancelled, &probed, lowPriority) && !probed.size.isEmpty()) {
+                const double scale = std::max(double(coverSize.width()) / probed.size.width(),
+                                              double(coverSize.height()) / probed.size.height());
+                if (scale < 1.0)
+                    scaledTarget = QSize(std::max(1, qRound(probed.size.width() * scale)),
+                                         std::max(1, qRound(probed.size.height() * scale)));
+            }
+            if (cancelled && *cancelled)
+                return {};
+        }
         const QString absolute = QFileInfo(path).absoluteFilePath();
         // No -vf here: HEIF tile grids already use an internal complex
         // filtergraph in ffmpeg, which rejects an additional simple -vf.
-        const QByteArray png = runTool("ffmpeg",
-                                       {"-nostdin", "-v", "error", "-i", absolute, "-an", "-sn", "-dn",
-                                        "-frames:v", "1", "-f", "image2pipe", "-c:v", "png",
-                                        "-compression_level", "1", "-"},
-                                       30000, cancelled, error);
-        if (png.isEmpty())
+        // Output -s WxH works after grid stitching and rotation, and piping
+        // uncompressed BMP avoids multi-second PNG encoding on 12+ MP photos.
+        QStringList args{"-nostdin", "-v", "error", "-i", absolute, "-an", "-sn", "-dn", "-frames:v", "1"};
+        if (scaledTarget.isValid())
+            args << QStringLiteral("-s") << QStringLiteral("%1x%2").arg(scaledTarget.width()).arg(scaledTarget.height());
+        args << QStringLiteral("-f") << QStringLiteral("image2pipe") << QStringLiteral("-c:v")
+             << QStringLiteral("bmp") << QStringLiteral("-");
+        const QByteArray bmp = runTool("ffmpeg", args, 30000, cancelled, error, lowPriority);
+        if (bmp.isEmpty())
             return {};
-        image = QImage::fromData(png, "PNG");
+        image = QImage::fromData(bmp, "BMP");
         if (image.isNull()) {
             if (error)
                 *error = QStringLiteral("ffmpeg gave a picture that could not be read.");
@@ -375,69 +434,3 @@ QImage load(const QString &path, int rotation, QString *error, const std::atomic
 }
 
 }  // namespace picture
-
-namespace {
-
-class PictureResponse : public QQuickImageResponse, public QRunnable {
-public:
-    PictureResponse(const QString &path, std::shared_ptr<std::atomic_bool> cancelled)
-        : m_path(path), m_cancelled(std::move(cancelled)) {
-        setAutoDelete(false);
-    }
-    QQuickTextureFactory *textureFactory() const override {
-        return QQuickTextureFactory::textureFactoryForImage(m_image);
-    }
-    QString errorString() const override { return m_error; }
-    void cancel() override { *m_cancelled = true; }
-    void run() override {
-        if (!*m_cancelled)
-            m_image = picture::load(m_path, 0, &m_error, m_cancelled.get());
-        if (m_image.isNull() && m_error.isEmpty())
-            m_error = QStringLiteral("This picture could not be decoded.");
-        emit finished();
-    }
-
-private:
-    QString m_path;
-    std::shared_ptr<std::atomic_bool> m_cancelled;
-    QImage m_image;
-    QString m_error;
-};
-
-}  // namespace
-
-PictureProvider::PictureProvider() {
-    m_pool.setMaxThreadCount(std::clamp(QThread::idealThreadCount() / 2, 2, 4));
-}
-
-PictureProvider::~PictureProvider() {
-    {
-        QMutexLocker locker(&m_lock);
-        m_stopping = true;
-        for (const auto &entry : m_active)
-            if (auto flag = entry.lock())
-                *flag = true;
-        m_active.clear();
-    }
-    m_pool.clear();
-    m_pool.waitForDone();
-}
-
-QQuickImageResponse *PictureProvider::requestImageResponse(const QString &id, const QSize &requestedSize) {
-    Q_UNUSED(requestedSize);
-    // <revision>-<stamp>/<percent-encoded path>
-    const QString path = QUrl::fromPercentEncoding(id.section('/', 1).toUtf8());
-    auto cancelled = std::make_shared<std::atomic_bool>(false);
-    {
-        QMutexLocker locker(&m_lock);
-        if (m_stopping) {
-            *cancelled = true;
-        } else {
-            m_active.removeIf([](const auto &entry) { return entry.expired(); });
-            m_active << cancelled;
-        }
-    }
-    auto *response = new PictureResponse(path, std::move(cancelled));
-    m_pool.start(response);
-    return response;
-}
