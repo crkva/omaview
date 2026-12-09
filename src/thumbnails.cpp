@@ -6,6 +6,7 @@
 #include <QUrl>
 
 #include "frames.h"
+#include "picture.h"
 #include "playlist.h"
 
 namespace {
@@ -19,22 +20,34 @@ QThreadPool &filmstrips() {
     return *pool;
 }
 
-QImage picture(const QString &path, const QSize &requested) {
+QImage pictureThumbnail(const QString &path, const QSize &requested, const std::atomic_bool *stopping) {
     QImageReader reader(path);
     reader.setAutoTransform(true);
-    QSize size = reader.size();
-    if (!size.isEmpty() && !requested.isEmpty()) {
-        // Turned upright, the size it is shown at; decoded at just enough to
-        // cover the tile, which JPEG does far faster than the whole picture.
-        const bool turned = reader.transformation() & QImageIOHandler::TransformationRotate90;
-        const QSize upright = turned ? size.transposed() : size;
-        const double scale = std::max(double(requested.width()) / upright.width(),
-                                      double(requested.height()) / upright.height());
-        if (scale < 1)
-            reader.setScaledSize(QSize(std::max(1, qRound(size.width() * scale)),
-                                       std::max(1, qRound(size.height() * scale))));
+    if (reader.canRead()) {
+        QSize size = reader.size();
+        if (!size.isEmpty() && !requested.isEmpty()) {
+            // Turned upright, the size it is shown at; decoded at just enough to
+            // cover the tile, which JPEG does far faster than the whole picture.
+            const bool turned = reader.transformation() & QImageIOHandler::TransformationRotate90;
+            const QSize upright = turned ? size.transposed() : size;
+            const double scale = std::max(double(requested.width()) / upright.width(),
+                                          double(requested.height()) / upright.height());
+            if (scale < 1)
+                reader.setScaledSize(QSize(std::max(1, qRound(size.width() * scale)),
+                                           std::max(1, qRound(size.height() * scale))));
+        }
+        return reader.read();
     }
-    return reader.read();
+    QImage image = picture::load(path, 0, nullptr, stopping);
+    if (!image.isNull() && !requested.isEmpty()) {
+        const double scale = std::max(double(requested.width()) / image.width(),
+                                      double(requested.height()) / image.height());
+        if (scale < 1)
+            image = image.scaled(QSize(std::max(1, qRound(image.width() * scale)),
+                                       std::max(1, qRound(image.height() * scale))),
+                                 Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    }
+    return image;
 }
 
 class Response : public QQuickImageResponse, public QRunnable {
@@ -60,7 +73,7 @@ public:
         }
         switch (playlist::kind(m_path)) {
         case playlist::Kind::Picture:
-            m_image = picture(m_path, m_requested);
+            m_image = pictureThumbnail(m_path, m_requested, m_stopping.get());
             break;
         case playlist::Kind::Video:
             m_image = frames::poster(m_path, m_stopping.get());
