@@ -457,6 +457,17 @@ private slots:
         QCOMPARE(info.exif.iso, 400);
         QCOMPARE(picture::load(m_picture).size(), QSize(400, 600));
         QCOMPARE(picture::load(m_picture, 90).size(), QSize(600, 400));
+        QString thumbError;
+        const QImage thumb = picture::load(m_picture, 0, &thumbError, nullptr, QSize(100, 100));
+        QVERIFY2(!thumb.isNull(), qPrintable(thumbError));
+        QCOMPARE(thumb.size(), QSize(100, 150));
+        std::atomic_bool cancelled{true};
+        QString cancelError;
+        QVERIFY(picture::load(m_picture, 0, &cancelError, &cancelled).isNull());
+        QVERIFY(cancelError.isEmpty());
+        const picture::Info cancelledInfo = picture::read(m_picture, &cancelled);
+        QVERIFY(cancelledInfo.ok());
+        QVERIFY(cancelledInfo.size.isEmpty());
 
         QTemporaryDir dir;
         QImage clear(32, 16, QImage::Format_ARGB32);

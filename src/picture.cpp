@@ -309,6 +309,17 @@ bool readWithFfprobe(const QString &path, const QString &detectedFormat, const s
     return true;
 }
 
+QSize coverScaledSize(const QSize &source, const QSize &coverSize) {
+    if (source.isEmpty() || coverSize.isEmpty())
+        return {};
+    const double scale = std::max(double(coverSize.width()) / source.width(),
+                                  double(coverSize.height()) / source.height());
+    if (scale >= 1.0)
+        return {};
+    return QSize(std::max(1, qRound(source.width() * scale)),
+                 std::max(1, qRound(source.height() * scale)));
+}
+
 }  // namespace
 
 QJsonObject Info::toJson() const {
@@ -334,6 +345,8 @@ QJsonObject Info::toJson() const {
 
 Info read(const QString &path, const std::atomic_bool *cancelled) {
     Info info;
+    if (cancelled && *cancelled)
+        return info;
     const QFileInfo file(path);
     info.bytes = file.size();
     QImageReader reader(path);
@@ -342,6 +355,8 @@ Info read(const QString &path, const std::atomic_bool *cancelled) {
         const QString external = detectExternalStillFormat(path);
         if (!external.isEmpty()) {
             if (readWithFfprobe(path, external, cancelled, &info))
+                return info;
+            if (cancelled && *cancelled)
                 return info;
             if (probe::toolPath("ffmpeg").isEmpty() || probe::toolPath("ffprobe").isEmpty()) {
                 info.error = QStringLiteral("Install ffmpeg or kimageformats to read ") + external
@@ -372,10 +387,17 @@ Info read(const QString &path, const std::atomic_bool *cancelled) {
 
 QImage load(const QString &path, int rotation, QString *error, const std::atomic_bool *cancelled,
             const QSize &coverSize, bool lowPriority) {
+    if (cancelled && *cancelled)
+        return {};
     QImage image;
     QImageReader reader(path);
     reader.setAutoTransform(true);
     if (reader.canRead()) {
+        const QSize size = reader.size();
+        const bool turned = reader.transformation() & QImageIOHandler::TransformationRotate90;
+        const QSize upright = turned ? size.transposed() : size;
+        if (const QSize target = coverScaledSize(upright, coverSize); target.isValid())
+            reader.setScaledSize(turned ? target.transposed() : target);
         image = reader.read();
         if (image.isNull()) {
             if (error)
@@ -398,13 +420,8 @@ QImage load(const QString &path, int rotation, QString *error, const std::atomic
         QSize scaledTarget;
         if (!coverSize.isEmpty()) {
             Info probed;
-            if (readWithFfprobe(path, external, cancelled, &probed, lowPriority) && !probed.size.isEmpty()) {
-                const double scale = std::max(double(coverSize.width()) / probed.size.width(),
-                                              double(coverSize.height()) / probed.size.height());
-                if (scale < 1.0)
-                    scaledTarget = QSize(std::max(1, qRound(probed.size.width() * scale)),
-                                         std::max(1, qRound(probed.size.height() * scale)));
-            }
+            if (readWithFfprobe(path, external, cancelled, &probed, lowPriority))
+                scaledTarget = coverScaledSize(probed.size, coverSize);
             if (cancelled && *cancelled)
                 return {};
         }
@@ -428,6 +445,10 @@ QImage load(const QString &path, int rotation, QString *error, const std::atomic
             return {};
         }
     }
+    if (cancelled && *cancelled)
+        return {};
+    if (const QSize target = coverScaledSize(image.size(), coverSize); target.isValid())
+        image = image.scaled(target, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     if (rotation % 360 != 0)
         image = image.transformed(QTransform().rotate(rotation));
     return image;

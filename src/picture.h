@@ -37,9 +37,8 @@ Info read(const QString &path, const std::atomic_bool *cancelled = nullptr);
 
 // The whole picture as it is shown, turned upright by its EXIF orientation
 // and then by a further quarter turns clockwise (90, 180, 270). When
-// coverSize is set on the ffmpeg fallback path, ffmpeg scales down to cover
-// it instead of piping a full-resolution frame; lowPriority nices ffmpeg and
-// limits concurrent thumbnail decodes.
+// coverSize is set, the image is scaled down during decode to cover it;
+// lowPriority nices ffmpeg and limits concurrent thumbnail decodes.
 QImage load(const QString &path, int rotation = 0, QString *error = nullptr,
             const std::atomic_bool *cancelled = nullptr, const QSize &coverSize = {},
             bool lowPriority = false);
