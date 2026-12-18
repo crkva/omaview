@@ -48,11 +48,17 @@ QList<Stream> Info::ofType(const QString &type) const {
     return found;
 }
 
-const Stream *Info::video() const {
-    for (const Stream &stream : streams)
-        if (stream.type == "video" && !stream.attachedPicture)
+const Stream *Info::video(bool preferDefault) const {
+    const Stream *first = nullptr;
+    for (const Stream &stream : streams) {
+        if (stream.type != "video" || stream.attachedPicture)
+            continue;
+        if (!preferDefault || stream.isDefault)
             return &stream;
-    return nullptr;
+        if (!first)
+            first = &stream;
+    }
+    return first;
 }
 
 QString toolPath(const QString &name) {

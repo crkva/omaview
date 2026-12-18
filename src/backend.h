@@ -275,7 +275,7 @@ private:
     };
 
     void ensurePlayer();
-    void startPlayer();
+    void startPlayer(bool notifyFileChanged);
     void load(int index);
     void loadPicture(const QString &item);
     void readPicture();

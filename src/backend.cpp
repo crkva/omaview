@@ -578,7 +578,7 @@ void Backend::resetFile() {
         m_watcher.removePaths(m_watcher.files());
 }
 
-void Backend::startPlayer() {
+void Backend::startPlayer(bool notifyFileChanged) {
     ensurePlayer();
     // Setting the source the player already has does nothing, so reopening
     // the same file clears it first.
@@ -587,6 +587,8 @@ void Backend::startPlayer() {
     m_player->setSource(m_source);
     m_player->setLoops(m_looping ? QMediaPlayer::Infinite : QMediaPlayer::Once);
     m_player->setPlaybackRate(m_rate);
+    if (notifyFileChanged)
+        emitFileChanged();
     // A folder opens on its grid, so its first video waits, paused, until
     // it's picked.
     if (m_heldBehindGrid)
@@ -645,7 +647,8 @@ void Backend::load(int index) {
             const QList<subtitles::Sidecar> sidecars = subtitles::find(path);
             bool disableHwDecode = false;
             if (deferPlayer && !(cancelled && *cancelled)) {
-                const probe::Stream *video = info.video();
+                // Qt plays the default video track when the file marks one.
+                const probe::Stream *video = info.video(/*preferDefault=*/true);
                 if (video && video->codec == "av1"
                     && !probe::supportsHardwareAv1(path, video->index, 3000, cancelled.get()))
                     disableHwDecode = true;
@@ -664,17 +667,7 @@ void Backend::load(int index) {
     }
 
     m_heldBehindGrid = hold;
-    ensurePlayer();
-    if (m_player->source() == m_source)
-        m_player->setSource(QUrl());
-    m_player->setSource(m_source);
-    m_player->setLoops(m_looping ? QMediaPlayer::Infinite : QMediaPlayer::Once);
-    m_player->setPlaybackRate(m_rate);
-    emitFileChanged();
-    if (m_heldBehindGrid)
-        m_player->pause();
-    else
-        m_player->play();
+    startPlayer(/*notifyFileChanged=*/true);
 }
 
 // A picture never starts the player: one already playing a video stops and
@@ -876,7 +869,7 @@ void Backend::onProbed(const probe::Info &info, const QList<subtitles::Sidecar> 
             qputenv("QT_FFMPEG_DECODING_HW_DEVICE_TYPES", "");
             m_disabledHwDecode = true;
         }
-        startPlayer();
+        startPlayer(/*notifyFileChanged=*/false);
         emit statusChanged();
     }
     chooseTracks();

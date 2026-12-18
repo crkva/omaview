@@ -1106,7 +1106,7 @@ private slots:
         QTemporaryDir bin, media, state;
         const QString fakeFfmpeg = bin.filePath("ffmpeg");
         const QString argsLog = bin.filePath("args.txt");
-        const QString clip = media.filePath("sample.webm");
+        const QString clip = media.filePath("sample.mkv");
         QVERIFY(write(clip, "dummy"));
 
         const QByteArray oldPath = qgetenv("PATH");
@@ -1165,15 +1165,15 @@ private slots:
             backend.close();
         }
 
-        // Opening an AV1 clip when hardware AV1 decode fails disables HW decoding
-        // before creating QMediaPlayer in a fresh process where Qt has not yet
-        // cached QT_FFMPEG_DECODING_HW_DEVICE_TYPES.
+        // Qt plays the default AV1 track even when an H.264 track comes first.
+        // Check the override before creating QMediaPlayer in a fresh process.
         const QString fakeFfprobe = bin.filePath("ffprobe");
         QVERIFY(write(fakeFfprobe,
                       "#!/bin/bash\ncat <<'JSON'\n"
-                      "{\"format\":{\"format_long_name\":\"WebM\",\"duration\":\"2.0\"},"
-                      "\"streams\":[{\"index\":0,\"codec_type\":\"video\",\"codec_name\":\"av1\","
-                      "\"width\":640,\"height\":360,\"avg_frame_rate\":\"24/1\"}]}\nJSON\n"));
+                      "{\"format\":{\"format_long_name\":\"Matroska\",\"duration\":\"2.0\"},"
+                      "\"streams\":[{\"index\":0,\"codec_type\":\"video\",\"codec_name\":\"h264\"},"
+                      "{\"index\":1,\"codec_type\":\"video\",\"codec_name\":\"av1\","
+                      "\"disposition\":{\"default\":1}}]}\nJSON\n"));
         QFile::setPermissions(fakeFfprobe, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
 
         QProcess child;

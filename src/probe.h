@@ -51,7 +51,7 @@ struct Info {
     bool ok() const { return error.isEmpty(); }
     QList<Stream> ofType(const QString &type) const;
     // The first real video stream, skipping cover art.
-    const Stream *video() const;
+    const Stream *video(bool preferDefault = false) const;
     QJsonObject toJson() const;
 };
 
