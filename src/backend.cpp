@@ -830,15 +830,19 @@ void Backend::onProbed(const probe::Info &info, const QList<subtitles::Sidecar> 
         m_title = m_probe.title;
     if (m_artist.isEmpty() && !m_probe.artist.isEmpty())
         m_artist = m_probe.artist;
-    if (const probe::Stream *video = m_probe.video();
-        video && m_videoSize.isEmpty() && video->width > 0 && video->height > 0) {
-        // A video paused before its first frame is decoded has no size from Qt
-        // until it plays; ffprobe's, turned as a phone's portrait clip shows.
-        QSize size(video->width, video->height);
-        if (std::abs(video->rotation) % 180 == 90)
-            size.transpose();
-        m_videoSize = size;
-        emit videoSizeChanged();
+    if (m_videoSize.isEmpty()) {
+        const auto videos = m_probe.ofType("video");
+        // With several streams only Qt knows which one it will play.
+        if (videos.size() == 1) {
+            const auto &video = videos.front();
+            if (video.width > 0 && video.height > 0) {
+                QSize size(video.width, video.height);
+                if (std::abs(video.rotation) % 180 == 90)
+                    size.transpose();
+                m_videoSize = size;
+                emit videoSizeChanged();
+            }
+        }
     }
     buildInfo();
     emit metadataChanged();

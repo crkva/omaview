@@ -21,6 +21,7 @@
 #include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QVideoSink>
 #include <QtTest>
 
 #include "backend.h"
@@ -486,17 +487,24 @@ private slots:
     }
 
     void pausedVideoStillKnowsItsSize() {
-        // Pausing before the first frame decodes (e.g. opening straight to the
-        // grid) still reports the video's size so the window can size to it.
-        QTemporaryDir state;
+        QTemporaryDir state, folder;
+        QVERIFY(QFile::copy(m_clip, folder.filePath("clip.mkv")));
         Backend::Options options;
         options.positionsPath = state.filePath("positions.json");
         options.audio = false;
         options.previews = false;
         Backend backend(options);
-        backend.open({m_clip});
-        backend.pause();
+        // Qt may preroll a frame while paused. Keep it out of the backend.
+        connect(&backend, &Backend::playerReadyChanged, &backend, [&backend] {
+            auto *sink = backend.findChild<QVideoSink *>();
+            QVERIFY(sink);
+            sink->blockSignals(true);
+        });
+        backend.open({folder.path()});
+        QTRY_VERIFY_WITH_TIMEOUT(backend.hasVideo(), 10000);
         QTRY_COMPARE_WITH_TIMEOUT(backend.videoSize(), QSize(320, 180), 10000);
+        QVERIFY(!backend.playing());
+        QVERIFY(!backend.currentFrame().isValid());
     }
 
     void aFolderWaitsOnlyOnItsFirstFile() {
