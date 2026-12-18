@@ -1207,6 +1207,11 @@ private slots:
         };
         Backend backend(options);
         backend.open({clip});
+        QVERIFY(backend.loading());
+        backend.stop();
+        QVERIFY(backend.stopped());
+        backend.togglePlay();
+        QVERIFY(!backend.stopped());
         QTRY_VERIFY_WITH_TIMEOUT(backend.playerReady(), 10000);
         QVERIFY(checkedBeforePlayer);
         QVERIFY(hwDisabledBeforePlayer);

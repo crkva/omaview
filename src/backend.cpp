@@ -1291,13 +1291,7 @@ void Backend::applyBoost() {
 }
 
 void Backend::togglePlay() {
-    if (m_pendingStart) {
-        m_heldBehindGrid = !m_heldBehindGrid;
-        return;
-    }
-    if (!m_player)
-        return;
-    if (playing())
+    if (m_pendingStart ? !m_heldBehindGrid : playing())
         pause();
     else
         play();
