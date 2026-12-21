@@ -28,6 +28,7 @@
 #include "exif.h"
 #include "fixtures.h"
 #include "frames.h"
+#include "hdr.h"
 #include "mpris.h"
 #include "picture.h"
 #include "playlist.h"
@@ -815,6 +816,47 @@ private slots:
         QCOMPARE(backend.position(), qint64(0));
         QCOMPARE(backend.resumedAt(), qint64(-1));
         backend.close();
+    }
+
+    void p010UsesHighBitsAndAveragesEachChromaBlock() {
+        QVideoFrameFormat format(QSize(4, 4), QVideoFrameFormat::Format_P010);
+        format.setColorSpace(QVideoFrameFormat::ColorSpace_BT2020);
+        format.setColorTransfer(QVideoFrameFormat::ColorTransfer_STD_B67);
+        format.setColorRange(QVideoFrameFormat::ColorRange_Video);
+        QVideoFrame frame(format);
+        QVERIFY(frame.map(QVideoFrame::WriteOnly));
+        // P010 stores Y above interleaved Cb, Cr pairs, all in the high ten bits.
+        const int y[] = {192, 320, 416, 288, 448, 576, 544, 672, 352, 480, 576, 320, 608, 736, 448, 704};
+        const int uv[] = {512, 512, 448, 608, 608, 480, 448, 416};
+        for (int plane : {0, 1}) {
+            for (int row = 0; row < (plane ? 2 : 4); ++row) {
+                auto *words = reinterpret_cast<quint16 *>(frame.bits(plane) + row * frame.bytesPerLine(plane));
+                for (int x = 0; x < 4; ++x)
+                    words[x] = (plane ? uv : y)[row * 4 + x] << 6;
+            }
+        }
+        frame.unmap();
+
+        // FFmpeg reference colors with each block's chroma repeated at full
+        // size, then with the four luma means (384, 480, 544, 512) at half size.
+        const auto check = [](const QColor &actual, QColor expected) {
+            QVERIFY2(qAbs(actual.red() - expected.red()) <= 5 && qAbs(actual.green() - expected.green()) <= 5
+                         && qAbs(actual.blue() - expected.blue()) <= 5, qPrintable(actual.name()));
+        };
+        const QImage full = hdr::forSdr(frame).toImage();
+        QCOMPARE(full.size(), QSize(4, 4));
+        check(full.pixelColor(0, 0), {30, 30, 30});
+        check(full.pixelColor(1, 0), {74, 74, 74});
+        check(full.pixelColor(3, 0), {136, 31, 11});
+        check(full.pixelColor(0, 3), {84, 131, 231});
+        check(full.pixelColor(3, 3), {0, 228, 111});
+
+        const QImage half = hdr::forSdr(frame, 2).toImage();
+        QCOMPARE(half.size(), QSize(2, 2));
+        check(half.pixelColor(0, 0), {97, 97, 97});
+        check(half.pixelColor(1, 0), {200, 90, 73});
+        check(half.pixelColor(0, 1), {85, 126, 216});
+        check(half.pixelColor(1, 1), {0, 171, 88});
     }
 
     void hdrPlaybackOnSdr() {
