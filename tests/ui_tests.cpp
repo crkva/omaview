@@ -680,53 +680,35 @@ private slots:
         auto *bottomControls = findItem(overlay, "bottomControls");
         QVERIFY(topFade && bottomFade && topControls && bottomControls);
 
-        // Portrait narrow window: fades cover the picture controls tightly.
-        w->window->resize(520, 860);
-        QTRY_COMPARE(overlay->size(), QSizeF(520, 860));
         QTRY_VERIFY(topControls->height() > 0 && bottomControls->height() > 0);
+        auto checkFades = [&](int width, int height) {
+            w->window->resize(width, height);
+            QTRY_COMPARE(overlay->size(), QSizeF(width, height));
+            const qreal top = topFade->height() - topControls->y() - topControls->height();
+            const qreal bottom = bottomControls->y() - bottomFade->y();
+            QVERIFY(top >= 0 && top <= 30);
+            QVERIFY(bottom >= 0 && bottom <= 30);
+            if (height > 200)
+                QVERIFY(top > 0 && bottom > 0);
+            QVERIFY(topFade->y() + topFade->height() <= bottomFade->y());
+        };
+
+        checkFades(520, 860);
         const qreal pictureBottomControlsHeight = bottomControls->height();
         const qreal pictureTopFadeHeight = topFade->height();
         const qreal pictureBottomFadeHeight = bottomFade->height();
-        const qreal topSpan = topControls->y() + topControls->height();
-        const qreal pictureBottomSpan = overlay->height() - bottomControls->y();
-        QVERIFY(topFade->height() > topSpan);
-        QVERIFY(topFade->height() <= topSpan + 30);
-        QVERIFY(bottomFade->height() > pictureBottomSpan);
-        QVERIFY(bottomFade->height() <= pictureBottomSpan + 30);
-        QVERIFY(topFade->y() + topFade->height() <= bottomFade->y());
         QVERIFY(topFade->height() + bottomFade->height() < overlay->height() * 0.25);
 
-        // Larger window keeps the same tight fade heights rather than expanding.
-        w->window->resize(1280, 800);
-        QTRY_COMPARE(overlay->size(), QSizeF(1280, 800));
+        checkFades(1280, 800);
         QCOMPARE(topFade->height(), pictureTopFadeHeight);
         QCOMPARE(bottomFade->height(), pictureBottomFadeHeight);
+        checkFades(320, 200);
 
-        // Minimum-height window keeps top and bottom fades clear of each other.
-        w->window->resize(320, 200);
-        QTRY_COMPARE(overlay->size(), QSizeF(320, 200));
-        QVERIFY(topFade->height() >= topControls->y() + topControls->height());
-        QVERIFY(bottomFade->y() <= bottomControls->y());
-        QVERIFY(topFade->y() + topFade->height() <= bottomFade->y());
-
-        // Media transport (timeline + playback row) gets a taller bottom fade that still hugs it.
-        w->window->resize(1024, 576);
-        QTRY_COMPARE(overlay->size(), QSizeF(1024, 576));
         w->backend->open({m_clip});
         QTRY_VERIFY_WITH_TIMEOUT(!w->backend->isPicture() && bottomControls->height() > pictureBottomControlsHeight, 10000);
-        QCOMPARE(overlay->size(), QSizeF(1024, 576));
-        const qreal mediaBottomSpan = overlay->height() - bottomControls->y();
+        checkFades(1024, 576);
         QVERIFY(bottomFade->height() > pictureBottomFadeHeight);
-        QVERIFY(bottomFade->height() > mediaBottomSpan);
-        QVERIFY(bottomFade->height() <= mediaBottomSpan + 30);
-        QVERIFY(topFade->y() + topFade->height() <= bottomFade->y());
-
-        // Even at minimum height with media transport, fades trim their tails instead of overlapping.
-        w->window->resize(320, 200);
-        QTRY_COMPARE(overlay->size(), QSizeF(320, 200));
-        QVERIFY(topFade->height() >= topControls->y() + topControls->height());
-        QVERIFY(bottomFade->y() <= bottomControls->y());
-        QVERIFY(topFade->y() + topFade->height() <= bottomFade->y());
+        checkFades(320, 200);
 
         QVERIFY2(w->warnings.isEmpty(), qPrintable(w->warnings.join('\n')));
         close(w);
