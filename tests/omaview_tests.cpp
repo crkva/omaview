@@ -335,6 +335,7 @@ private slots:
         QCOMPARE(subtitles::plain("1 < 2 > 0"), QString("1 < 2 > 0"));
         QCOMPARE(subtitles::plain("2 < 3 <i>yes</i>"), QString("2 < 3 yes"));
         QCOMPARE(subtitles::plain("<3 and <>"), QString("<3 and <>"));
+        QCOMPARE(subtitles::plain("{\\i1}<Where are you?>{\\i0}\n<door slams>"), QString("<Where are you?>\n<door slams>"));
         QCOMPARE(subtitles::plain("{not a tag} {literal {\\i1}italic{\\i0}}"), QString("{not a tag} {literal italic}"));
         QCOMPARE(subtitles::plain("&lt;b&gt;literal&lt;/b&gt; &amp; &amp;lt;b&amp;gt;"),
                  QString("<b>literal</b> & &lt;b&gt;"));
